@@ -2,6 +2,9 @@
 
 **Live and recorded statistics for a rooted Android phone.**
 
+> [!IMPORTANT]
+> **Root required for the full picture.** Without root (Magisk) the app still opens, but several figures are missing, among them temperatures, the busiest programs, per-app battery use and the Services tab.
+
 Vitals shows what a phone is doing right now and over the last day: processor, memory, battery, per-app battery use, network, temperatures, and which programs are listening for connections.
 
 **[Try the live demo](https://offport.github.io/Vitals/)** (the app's real screen in your browser, with sample data).
