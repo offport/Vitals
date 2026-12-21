@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Vitals</title>
+<style>
+@font-face{font-family:Plex;font-weight:400;src:url(fonts/IBMPlexMono-Regular.woff2) format("woff2")}
+@font-face{font-family:Plex;font-weight:600;src:url(fonts/IBMPlexMono-SemiBold.woff2) format("woff2")}
+:root{--bg:#000;--card:#020B04;--line:#0B3F17;--txt:#00FF41;--dim:#12B83A;--acc:#00FF41}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.35 Plex,monospace;overflow-x:hidden}
+body.mock{padding-top:27px;padding-bottom:48px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:flex-end;justify-content:space-between;padding:14px 16px 6px}
+.top h1{margin:0;font-size:26px;font-weight:600;letter-spacing:2px;line-height:1}
+.top h1 i{display:inline-block;width:12px;height:23px;background:var(--txt);margin-left:5px;vertical-align:-2px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.top span{font-size:12.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim)}
+nav{display:flex;overflow-x:auto;scrollbar-width:none;padding:0 6px}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:none;background:none;border:0;border-bottom:3px solid transparent;color:var(--dim);font:600 13px Plex,monospace;letter-spacing:1.5px;text-transform:uppercase;padding:11px 10px 9px;min-height:46px}
+nav button.on{color:var(--txt);border-bottom-color:var(--acc)}
+main{padding:12px 12px 24px}
+.card{background:var(--card);border:1px solid var(--line);padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 10px;font-size:12.5px;font-weight:400;letter-spacing:2px;text-transform:uppercase;color:var(--dim)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px}
+.stat b{text-shadow:0 0 14px rgba(0,255,65,.35);display:block;font-size:21px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat b.small{font-size:15.5px;line-height:28px}
+.stat span{display:block;font-size:12.5px;color:var(--dim)}
+canvas{display:block;width:100%;height:150px;touch-action:pan-y}
+.row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--line);font-size:14.5px}
+.row:first-child{border-top:0}
+.row .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .v{flex:none;color:var(--txt);font-variant-numeric:tabular-nums}
+.sub{font-size:12.5px;color:var(--dim);padding:0 0 8px;overflow-wrap:anywhere}
+.bar{height:6px;background:var(--line);margin:0 0 8px}
+.bar i{display:block;height:100%;background:var(--acc);box-shadow:0 0 8px rgba(0,255,65,.45)}
+.core{display:grid;grid-template-columns:62px 1fr 44px 70px;align-items:center;gap:8px;padding:5px 0;font-size:13.5px;font-variant-numeric:tabular-nums}
+.core .bar{margin:0;height:10px}
+.core span:nth-child(1){color:var(--dim)}
+.core span:nth-child(3),.core span:nth-child(4){text-align:right}
+.core span:nth-child(4){color:var(--dim)}
+.win{display:flex;gap:8px;margin-bottom:10px}
+.win button{flex:1;background:none;border:1px solid var(--line);color:var(--dim);font:600 12.5px Plex,monospace;letter-spacing:1.5px;text-transform:uppercase;padding:9px 0;min-height:42px}
+.win button.on{color:#000;background:var(--acc);border-color:var(--acc)}
+.note{font-size:13px;line-height:1.5;color:var(--dim)}
+.ctitle{display:flex;justify-content:space-between;font-size:12.5px;letter-spacing:.5px;color:var(--dim);margin:12px 0 4px}
+.ctitle:first-of-type{margin-top:0}
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>VITALS<i></i></h1><span id="status">Starting…</span></div>
+  <nav id="nav"></nav>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+/* ---------- the phone (or sample data on a PC) ---------- */
+const MOCK = !window.phone;
+const phone = window.phone || mockPhone();
+if (MOCK) document.body.classList.add("mock");
+
+const TABS = ["CPU", "Memory", "Battery", "App use", "Network", "Heat", "Services"];
+const SLOW = [["topcpu"], ["topmem"], [], ["apps"], [], [], ["services"]];
+const WINS = [["1 hour", 3600e3], ["6 hours", 6 * 3600e3], ["24 hours", 24 * 3600e3]];
+let tab = 0, snap = null, hist = null, win = 0, tick = 0, slow = {};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { card: css("--card"), line: css("--line"), txt: css("--txt"), dim: css("--dim"), acc: css("--acc") };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const set = (id, v) => { const e = $(id); if (e && e.textContent !== v) e.textContent = v; };
+
+/* ---------- formats ---------- */
+const pct = v => Math.round(v) + "%";
+const deg = v => v > 0 ? v.toFixed(1) + " °C" : "–";
+const watt = v => Math.abs(v).toFixed(2) + " W";
+const gb = bytes => (bytes / 1073741824).toFixed(1) + " GB";
+function size(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; }
+function rate(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB/s" : b >= 1024 ? Math.round(b / 1024) + " KB/s" : Math.round(b) + " B/s"; }
+const clock = t => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+const mah = v => v > 100000 ? v / 1000 : v;        // the phone reports micro-amp-hours
+
+/* ---------- small pieces of page ---------- */
+const card = (title, body) => `<section class="card">${title ? `<h2>${title}</h2>` : ""}${body}</section>`;
+const stats = list => `<div class="stats">${list.map(([id, label, small]) => `<div class="stat"><b id="${id}"${small ? ' class="small"' : ""}>–</b><span>${label}</span></div>`).join("")}</div>`;
+const chart = (id, title) => `<div class="ctitle"><span>${title}</span><span id="${id}-r"></span></div><canvas id="${id}"></canvas>`;
+const live = (id, title) => card("Last 5 minutes", chart(id, title));
+function history(list) {
+  return card("Over time", `<div class="win">${WINS.map((w, i) => `<button data-win="${i}"${i === win ? ' class="on"' : ""}>${w[0]}</button>`).join("")}</div>`
+    + list.map(([id, title]) => chart(id, title)).join("") + `<p class="note" id="histnote"></p>`);
+}
+const rows = list => list.length ? list.map(r => `<div class="row"><span class="n">${esc(r.name)}</span><span class="v">${esc(r.value)}</span></div>`).join("") : `<p class="note">Nothing to show yet.</p>`;
+
+/* ---------- charts: one line, one axis ---------- */
+function plot(id, values, o) {
+  const c = $(id); if (!c) return;
+  c._d = { v: values, o }; draw(c);
+  if (!c._on) {
+    c._on = true;
+    const pick = e => { c._x = e.clientX - c.getBoundingClientRect().left; draw(c); };
+    c.addEventListener("pointerdown", pick); c.addEventListener("pointermove", e => { if (e.pressure > 0 || e.pointerType === "mouse") pick(e); });
+    const off = () => { c._x = null; draw(c); };
+    c.addEventListener("pointerup", off); c.addEventListener("pointerleave", off); c.addEventListener("pointercancel", off);
+  }
+}
+function draw(c) {
+  const { v, o } = c._d, box = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const W = box.width, H = box.height;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 70, R = 8, T = 8, B = 22, w = W - L - R, h = H - T - B, now = Date.now();
+  let lo, hi;
+  if (o.range === "pct") { lo = 0; hi = 100; }
+  else if (o.range === "fit") { lo = Math.floor(Math.min(...v, 1e9) - 1); hi = Math.ceil(Math.max(...v, -1e9) + 1); if (!v.length) { lo = 20; hi = 40; } }
+  else { lo = Math.min(0, ...v); hi = Math.max(o.floor || 1, ...v) * 1.1; }
+  g.font = "11.5px Plex,monospace"; g.textBaseline = "middle"; g.lineWidth = 1;
+  for (let i = 0; i <= 2; i++) {
+    const y = T + h * i / 2, val = hi - (hi - lo) * i / 2;
+    g.strokeStyle = C.line; g.beginPath(); g.moveTo(L, y + .5); g.lineTo(L + w, y + .5); g.stroke();
+    g.fillStyle = C.dim; g.textAlign = "right"; g.fillText(o.fmt(val), L - 8, y);
+  }
+  g.textBaseline = "alphabetic"; g.fillStyle = C.dim;
+  g.textAlign = "left"; g.fillText(o.t ? clock(now - o.win) : "5 min ago", L, H - 5);
+  g.textAlign = "right"; g.fillText("now", L + w, H - 5);
+  const n = v.length; if (!n) { g.textAlign = "center"; g.fillText(o.t ? "No readings in this period yet" : "Waiting for readings", L + w / 2, T + h / 2); set(c.id + "-r", ""); return; }
+  const X = i => o.t ? L + w * Math.max(0, (o.t[i] - (now - o.win)) / o.win) : L + w * (i + 150 - n) / 149;
+  const Y = i => T + h * (1 - (Math.min(hi, Math.max(lo, v[i])) - lo) / (hi - lo || 1));
+  g.strokeStyle = C.acc; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  for (let i = 0; i < n; i++) {
+    const gap = o.t && i > 0 && o.t[i] - o.t[i - 1] > 5 * 60e3;         // phone was off or the app was not recording
+    if (i === 0 || gap) g.moveTo(X(i), Y(i)); else g.lineTo(X(i), Y(i));
+  }
+  g.stroke();
+  let k = n - 1;
+  if (c._x != null) { let best = 1e9; for (let i = 0; i < n; i++) { const d = Math.abs(X(i) - c._x); if (d < best) { best = d; k = i; } } }
+  if (c._x != null) { g.strokeStyle = C.dim; g.lineWidth = 1; g.beginPath(); g.moveTo(X(k) + .5, T); g.lineTo(X(k) + .5, T + h); g.stroke(); }
+  g.fillStyle = C.card; g.beginPath(); g.arc(X(k), Y(k), 6, 0, 7); g.fill();
+  g.fillStyle = C.acc; g.beginPath(); g.arc(X(k), Y(k), 4, 0, 7); g.fill();
+  const when = c._x == null ? "now" : o.t ? clock(o.t[k]) : (n - 1 - k) * 2 + " s ago";
+  set(c.id + "-r", o.fmt(v[k]) + " · " + (c._x == null && o.t ? clock(o.t[k]) : when));
+}
+function plotLive(id, key, o) { if (snap && snap.live) plot(id, snap.live[key] || [], o); }
+function plotHist(id, key, o) { if (hist && hist.t) plot(id, hist[key] || [], Object.assign({ t: hist.t, win: WINS[win][1] }, o)); }
+const P = { range: "pct", fmt: pct }, D = { range: "fit", fmt: v => v.toFixed(0) + " °C" }, RT = { floor: 20480, fmt: rate }, PW = { floor: 1, fmt: v => v.toFixed(1) + " W" };
+
+/* ---------- the seven tabs: build once, then fill ---------- */
+const VIEW = [
+  { // CPU
+    build: () => card("Now", stats([["c1", "Processor in use"], ["c2", "Graphics chip in use"], ["c3", "Hottest processor core"], ["c4", "Load: 1, 5, 15 min", 1]]))
+      + live("lc", "Processor in use")
+      + card("Each core", `<div id="cores"></div>`)
+      + card("Busiest programs right now", `<div id="top"><p class="note">Reading…</p></div>`)
+      + history([["hc", "Processor in use"], ["hg", "Graphics chip in use"]]),
+    fill(s) {
+      set("c1", pct(s.cpu)); set("c2", pct(s.gpu)); set("c3", deg(s.cpuTemp)); set("c4", s.load || "–");
+      plotLive("lc", "cpu", P);
+      $("cores").innerHTML = (s.cores || []).map((c, i) => `<div class="core"><span>Core ${i + 1}</span><div class="bar"><i style="width:${Math.min(100, c.p)}%"></i></div><span>${c.p}%</span><span>${c.g ? c.g.toFixed(1) + " GHz" : "off"}</span></div>`).join("");
+      if (slow.topcpu) $("top").innerHTML = rows(slow.topcpu);
+    },
+    hist() { plotHist("hc", "cpu", P); plotHist("hg", "gpu", P); }
+  },
+  { // Memory
+    build: () => card("Now", stats([["m1", "Memory in use"], ["m2", "Memory free"], ["m3", "Overflow (swap) in use", 1], ["m4", "Storage free", 1]]))
+      + live("lm", "Memory in use")
+      + card("Programs using the most memory", `<div id="top"><p class="note">Reading…</p></div>`)
+      + history([["hm", "Memory in use"]]),
+    fill(s) {
+      const m = s.mem || {}, used = (m.total - m.avail) * 1024;
+      if (m.total) { set("m1", gb(used) + " · " + pct(100 * (m.total - m.avail) / m.total)); set("m2", gb(m.avail * 1024)); }
+      set("m3", m.swapTotal ? gb((m.swapTotal - m.swapFree) * 1024) + " of " + gb(m.swapTotal * 1024) : "None");
+      if (s.storage) set("m4", Math.round(s.storage.free / 1073741824) + " of " + Math.round(s.storage.total / 1073741824) + " GB");
+      plotLive("lm", "mem", P);
+      if (slow.topmem) $("top").innerHTML = rows(slow.topmem);
+    },
+    hist() { plotHist("hm", "mem", P); }
+  },
+  { // Battery
+    build: () => card("Now", stats([["b1", "Charge"], ["b2", "State"], ["b3", "Power"], ["b4", "Current"], ["b5", "Voltage"], ["b6", "Temperature"], ["b7", "Capacity left of new", 1], ["b8", "Estimated time left", 1]]))
+      + live("lp", "Power the phone is using")
+      + history([["hb", "Charge"], ["hp", "Power, below zero while charging"]])
+      + card("", `<p class="note">Capacity compares what the battery holds now with what it held when new. The time left assumes the current use continues.</p>`),
+    fill(s) {
+      const b = s.bat || {}, cf = mah(b.chargeFull || 0), cd = mah(b.chargeDesign || 0), ma = Math.abs(b.ma || 0);
+      set("b1", pct(b.pct)); set("b2", b.full ? "Full" : b.charging ? "Charging" : "On battery");
+      set("b3", watt(b.w || 0)); set("b4", Math.round(ma) + " mA"); set("b5", (b.volt || 0).toFixed(2) + " V"); set("b6", deg(b.temp));
+      set("b7", cf && cd ? pct(100 * cf / cd) + " · " + Math.round(cf) + " mAh" : "–");
+      const hours = cf && ma > 20 && !b.charging && !b.full ? b.pct / 100 * cf / ma : 0;
+      set("b8", hours ? Math.floor(hours) + " h " + Math.round(hours % 1 * 60) + " min" : b.charging ? "Charging" : "–");
+      plot("lp", (s.live.pwr || []).map(Math.abs), PW);
+    },
+    hist() { plotHist("hb", "bat", P); plotHist("hp", "pwr", PW); }
+  },
+  { // App use
+    build: () => card("Since the last full charge", stats([["a1", "Time on battery", 1], ["a2", "Battery used"]]))
+      + card("Battery used by each app", `<div id="apps"><p class="note">Reading…</p></div>`)
+      + card("", `<p class="note">Android's own estimate, counted since the phone was last charged to full. The screen and the phone signal are counted apart from apps.</p>`),
+    fill() {
+      const a = slow.apps; if (!a) return;
+      set("a1", a.time || "–"); set("a2", a.drain != null ? Math.round(a.drain) + " mAh" + (a.cap ? " · " + pct(100 * a.drain / a.cap) : "") : "–");
+      const list = (a.apps || []).filter(x => x.mah >= 0.5).slice(0, 25), max = Math.max(1, ...list.map(x => x.mah));
+      $("apps").innerHTML = list.length ? list.map(x => `<div class="row" style="border:0;padding-bottom:3px"><span class="n">${esc(x.name)}</span><span class="v">${x.mah.toFixed(x.mah < 10 ? 1 : 0)} mAh</span></div><div class="bar"><i style="width:${100 * x.mah / max}%"></i></div>`).join("") : `<p class="note">No use recorded since the last full charge.</p>`;
+    },
+    hist() { }
+  },
+  { // Network
+    build: () => card("Now", stats([["n1", "Download"], ["n2", "Upload"], ["n3", "Received since restart"], ["n4", "Sent since restart"], ["n5", "Of which mobile data"]]))
+      + card("Last 5 minutes", chart("ld", "Download") + chart("lu", "Upload"))
+      + history([["hd", "Download"], ["hu", "Upload"]]),
+    fill(s) {
+      const n = s.net || {};
+      set("n1", rate(n.rx || 0)); set("n2", rate(n.tx || 0)); set("n3", size(n.rxTotal || 0)); set("n4", size(n.txTotal || 0)); set("n5", size(n.mobile || 0));
+      plotLive("ld", "rx", RT); plotLive("lu", "tx", RT);
+    },
+    hist() { plotHist("hd", "rx", RT); plotHist("hu", "tx", RT); }
+  },
+  { // Heat
+    build: () => card("Now", stats([["t1", "Processor"], ["t2", "Graphics chip"], ["t3", "Battery"], ["t4", "Case"]]))
+      + live("lt", "Processor")
+      + history([["ht", "Processor"], ["hbt", "Battery"]])
+      + card("", `<p class="note">Phones slow themselves down as they get hot. A battery kept above 40 °C for long wears out faster.</p>`),
+    fill(s) {
+      set("t1", deg(s.cpuTemp)); set("t2", deg(s.gpuTemp)); set("t3", deg((s.bat || {}).temp)); set("t4", deg(s.skinTemp));
+      plotLive("lt", "ctemp", D);
+    },
+    hist() { plotHist("ht", "ctemp", D); plotHist("hbt", "btemp", D); }
+  },
+  { // Services
+    build: () => card("Now", stats([["s1", "Programs open to the network"], ["s2", "Programs for this phone only"], ["s3", "Wi-Fi address", 1], ["s4", "SELinux", 1], ["s5", "USB debugging", 1], ["s6", "Kali system", 1]]))
+      + card("Open to the network: other devices can connect to these", `<div id="open"><p class="note">Reading…</p></div>`)
+      + card("This phone only: reachable from apps on the phone, not from outside", `<div id="local"></div>`)
+      + card("", `<p class="note">Each line is a program waiting for connections. Checked every 6 seconds.</p>`),
+    fill() {
+      const v = slow.services; if (!v) return;
+      set("s1", String((v.open || []).length)); set("s2", String((v.local || []).length));
+      set("s3", v.ip || "Not connected"); set("s4", v.selinux || "–"); set("s5", v.adb || "–"); set("s6", v.kali || "–");
+      const line = r => {
+        const many = r.ports.length > 1, head = many ? r.ports.length + " " + r.proto + " ports" : "Port " + r.ports[0] + " " + r.proto;
+        const bits = [r.program]; if (r.owner) bits.push("run by " + r.owner); if (r.where) bits.push("on " + r.where);
+        if (many) bits.push("ports " + r.ports.slice(0, 4).join(", ") + (r.ports.length > 4 ? ", …" : ""));
+        return `<div class="row"><span class="n">${esc(head)}</span><span class="v">${esc(r.kind || "")}</span></div><div class="sub">${esc(bits.join(" · "))}</div>`;
+      };
+      $("open").innerHTML = (v.open || []).length ? v.open.map(line).join("") : `<p class="note">Nothing is open to the network.</p>`;
+      $("local").innerHTML = (v.local || []).length ? v.local.map(line).join("") : `<p class="note">Nothing.</p>`;
+    },
+    hist() { }
+  }
+];
+
+/* ---------- running it ---------- */
+function loadHist() {
+  try { hist = JSON.parse(phone.history(String(WINS[win][1]))); } catch (e) { hist = null; }
+  VIEW[tab].hist();
+  const n = hist && hist.t ? hist.t.length : 0;
+  set("histnote", n < 3 ? "One reading is saved each minute, also while the app is closed. The lines fill in as time passes." : "Touch a chart to read a value. Breaks in a line are times the phone was off.");
+}
+function refresh() {
+  try { snap = JSON.parse(phone.snapshot()); } catch (e) { return; }
+  set("status", !snap.ready ? "Starting…" : snap.root ? "Recording" : "No root access: some figures missing");
+  if (snap.ready) VIEW[tab].fill(snap);
+}
+function showTab(i) {
+  tab = Math.max(0, Math.min(TABS.length - 1, i | 0));
+  [...$("nav").children].forEach((b, k) => b.classList.toggle("on", k === tab));
+  centre();
+  $("main").innerHTML = VIEW[tab].build();
+  window.scrollTo(0, 0);
+  refresh(); loadHist(); SLOW[tab].forEach(w => phone.ask(w));
+}
+function centre() { const nav = $("nav"), on = nav.children[tab]; if (nav.clientWidth) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; }
+window.showTab = showTab;
+window.deliver = (what, data) => { slow[what] = data; if (snap && snap.ready) VIEW[tab].fill(snap); };
+$("nav").innerHTML = TABS.map((t, i) => `<button data-tab="${i}">${t}</button>`).join("");
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.tab) showTab(+b.dataset.tab);
+  if (b.dataset.win) { win = +b.dataset.win; document.querySelectorAll(".win button").forEach((x, k) => x.classList.toggle("on", k === win)); loadHist(); }
+});
+window.addEventListener("resize", () => { centre(); refresh(); VIEW[tab].hist(); });
+setInterval(() => {
+  if (document.hidden) return;
+  tick++; refresh();
+  if (tick % 3 === 0) SLOW[tab].forEach(w => phone.ask(w));
+  if (tick % 15 === 0) loadHist();
+}, 2000);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { refresh(); VIEW[tab].hist(); });   // charts are drawn with the page font
+showTab(phone.startTab ? phone.startTab() : +(location.hash.match(/tab=(\d)/) || [0, 0])[1]);
+
+/* ---------- sample data, used only when the page is opened outside the app ---------- */
+function mockPhone() {
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const walk = (n, a, lo, hi, step) => { const o = []; let v = a; for (let i = 0; i < n; i++) { v = Math.min(hi, Math.max(lo, v + (rnd() - .5) * step)); o.push(+v.toFixed(2)); } return o; };
+  const L = { cpu: walk(150, 22, 3, 96, 14), mem: walk(150, 76, 70, 84, 1), bat: walk(150, 81, 80, 82, .1), pwr: walk(150, 1.1, .3, 4, .5), btemp: walk(150, 29, 27, 33, .3), ctemp: walk(150, 39, 33, 58, 2.5), rx: walk(150, 9e4, 0, 4e6, 5e5), tx: walk(150, 2e4, 0, 6e5, 8e4), gpu: walk(150, 8, 0, 70, 9) };
+  return {
+    snapshot: () => JSON.stringify({ ready: true, root: true, hist: 900, cpu: L.cpu[149], gpu: L.gpu[149], load: "1.82  1.40  1.21", cpuTemp: L.ctemp[149], gpuTemp: 36.4, skinTemp: 31.2,
+      cores: [18, 22, 9, 31, 44, 12, 0, 67].map((p, i) => ({ p, g: i === 6 ? 0 : i < 4 ? 1.8 : i < 7 ? 2.4 : 2.8 })),
+      mem: { total: 5580000, avail: 1290000, swapTotal: 2790000, swapFree: 2100000 }, storage: { free: 109e9, total: 118e9 },
+      bat: { pct: 81, volt: 4.02, ma: 286, w: 1.15, temp: 29.4, charging: false, full: false, chargeFull: 2933000, chargeDesign: 3300000 },
+      net: { rx: L.rx[149], tx: L.tx[149], rxTotal: 2.31e9, txTotal: 1.9e8, mobile: 0 }, live: L }),
+    history(w) {
+      const now = Date.now(), n = Math.min(+w, 20 * 3600e3) / 60e3 | 0, t = [];
+      for (let i = n; i > 0; i--) { if (i > n * .55 && i < n * .62) continue; t.push(now - i * 60e3); }
+      const m = t.length;
+      return JSON.stringify({ t, cpu: walk(m, 20, 3, 90, 12), mem: walk(m, 75, 68, 86, 1.5), bat: t.map((x, i) => +(98 - 17 * i / m).toFixed(1)), pwr: walk(m, 1, .2, 3.5, .5), btemp: walk(m, 29, 26, 35, .5), ctemp: walk(m, 38, 32, 60, 3), rx: walk(m, 5e4, 0, 3e6, 4e5), tx: walk(m, 1e4, 0, 5e5, 6e4), gpu: walk(m, 6, 0, 60, 8) });
+    },
+    ask(what) {
+      const data = {
+        topcpu: [{ name: "Sample Browser", value: "24.1%" }, { name: "system_server", value: "9.3%" }, { name: "surfaceflinger", value: "6.0%" }, { name: "Sample Messenger", value: "3.4%" }, { name: "Vitals", value: "2.1%" }, { name: "A program with a very long name that has to be cut short", value: "1.0%" }],
+        topmem: [{ name: "Sample Browser", value: "412 MB" }, { name: "system_server", value: "388 MB" }, { name: "System UI", value: "301 MB" }, { name: "Sample Messenger", value: "244 MB" }, { name: "Launcher", value: "198 MB" }],
+        apps: { time: "5h 12m 40s", cap: 2933, drain: 498, apps: [{ name: "Sample Browser", mah: 142 }, { name: "Core system (root)", mah: 96.2 }, { name: "Android system", mah: 71 }, { name: "Sample Messenger", mah: 38.4 }, { name: "Sample Maps and a long name to shorten", mah: 21 }, { name: "Vitals", mah: 6.3 }, { name: "Launcher", mah: 2.2 }] },
+        services: { ip: "192.0.2.14", selinux: "Enforcing", adb: "On", kali: "Not started",
+          open: [{ proto: "TCP", ports: [8022], kind: "SSH", program: "sshd", owner: "Sample Terminal", where: "all addresses" }, { proto: "UDP", ports: [50042, 50043, 50044, 50045, 50046, 50047], kind: "", program: "netmgrd", owner: "radio", where: "all addresses" }],
+          local: [{ proto: "TCP", ports: [5037], kind: "adb (this phone only)", program: "adbd", owner: "shell", where: "" }] }
+      }[what];
+      setTimeout(() => window.deliver(what, data), 60);
+    }
+  };
+}
+</script>
+</body>
+</html>
